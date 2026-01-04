@@ -1,10 +1,16 @@
+import http from "http";
+import dotenv from "dotenv";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+
 import { verifyAuth0Token } from "./tokenverify.js";
 import { transporter } from "./mail_helper.js";
-import dotenv from "dotenv";
 import { readGmailInbox, formatInboxResponse } from "./imap_helper.js";
+
 dotenv.config();
 
 console.error("🔧 Creating MCP Server instance...");
@@ -23,9 +29,12 @@ const server = new Server(
 
 console.error("📝 Setting up request handlers...");
 
-// Handle tool listing
+/* =========================
+   📋 LIST TOOLS
+========================= */
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   console.error("📋 Client requested tool list");
+
   return {
     tools: [
       {
@@ -34,18 +43,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         inputSchema: {
           type: "object",
           properties: {
-            to: {
-              type: "string",
-              description: "Recipient email address",
-            },
-            subject: {
-              type: "string",
-              description: "Email subject line",
-            },
-            body: {
-              type: "string",
-              description: "Email body text",
-            },
+            to: { type: "string" },
+            subject: { type: "string" },
+            body: { type: "string" },
           },
           required: ["to", "subject", "body"],
         },
@@ -56,15 +56,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         inputSchema: {
           type: "object",
           properties: {
-            token: {
-              type: "string",
-              description: "Auth0 JWT access token for authentication",
-            },
-            maxEmails: {
-              type: "number",
-              description: "Maximum number of emails to fetch (default: 50)",
-              default: 50,
-            },
+            token: { type: "string" },
+            maxEmails: { type: "number", default: 50 },
           },
           required: ["token"],
         },
@@ -73,19 +66,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   };
 });
 
-// Handle tool calls
+/* =========================
+   🎯 TOOL EXECUTION
+========================= */
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   console.error("🎯 Tool call received:", request.params.name);
-  console.error("📦 Arguments:", JSON.stringify(request.params.arguments, null, 2));
+  console.error(
+    "📦 Arguments:",
+    JSON.stringify(request.params.arguments, null, 2)
+  );
 
   const { name, arguments: args } = request.params;
 
   try {
     if (name === "sendMail") {
       const { to, subject, body } = args;
-
-      console.error(`📧 Sending email to: ${to}`);
-      console.error(`📝 Subject: ${subject}`);
 
       await transporter.sendMail({
         from: process.env.MAIL_USER,
@@ -94,51 +89,34 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         text: body,
       });
 
-      console.error("✅ Email sent successfully!");
-
       return {
         content: [
           {
             type: "text",
-            text: `✅ Email sent successfully!\n\nTo: ${to}\nSubject: ${subject}\n\nThe email has been delivered.`,
+            text: `✅ Email sent successfully!\nTo: ${to}\nSubject: ${subject}`,
           },
         ],
       };
     }
 
     if (name === "readInbox") {
-      const { token, maxEmails = 50 } = args; // Default to 50 emails
+      const { token, maxEmails = 50 } = args;
 
-      console.error("🔐 Verifying Auth0 token...");
       const decoded = await verifyAuth0Token(token);
-      console.error("✅ Token verified successfully");
-      console.error("👤 User:", decoded.sub);
 
-      // Read actual Gmail inbox with specified limit
-      console.error(`📬 Fetching last ${maxEmails} emails...`);
       const emails = await readGmailInbox(maxEmails);
       const inboxData = formatInboxResponse(emails, decoded.sub);
 
       return {
-        content: [
-          {
-            type: "text",
-            text: inboxData,
-          },
-        ],
+        content: [{ type: "text", text: inboxData }],
       };
     }
 
     throw new Error(`Unknown tool: ${name}`);
   } catch (error) {
-    console.error("❌ Error executing tool:", error.message);
+    console.error("❌ Tool error:", error.message);
     return {
-      content: [
-        {
-          type: "text",
-          text: `❌ Error: ${error.message}`,
-        },
-      ],
+      content: [{ type: "text", text: `❌ Error: ${error.message}` }],
       isError: true,
     };
   }
@@ -146,16 +124,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 console.error("✅ Request handlers configured");
 
-async function main() {
-  console.error("🚀 Starting MCP server...");
-  const transport = new StdioServerTransport();
-  console.error("📡 Connecting server to transport...");
-  await server.connect(transport);
-  console.error("✅ Mail MCP Server is running and ready to accept requests!");
-}
+/* =========================
+   🌐 HTTP SERVER (RENDER)
+========================= */
+const httpServer = http.createServer(async (req, res) => {
+  if (req.url === "/mcp") {
+    const transport = new StreamableHTTPServerTransport(req, res);
+    await server.connect(transport);
+    return;
+  }
 
-main().catch((error) => {
-  console.error("❌ Server failed to start:", error);
-  console.error(error.stack);
-  process.exit(1);
+  // Health check for Render
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("MCP Server is running");
+});
+
+const PORT = process.env.PORT || 3333;
+
+httpServer.listen(PORT, () => {
+  console.error(`🚀 MCP HTTP Server running on port ${PORT}`);
 });
