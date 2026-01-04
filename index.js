@@ -128,23 +128,43 @@ console.error("✅ Request handlers configured");
    🌐 HTTP SERVER (RENDER)
 ========================= */
 const httpServer = http.createServer(async (req, res) => {
- if (req.url === "/mcp" && req.method === "POST") {
-  const transport = new StreamableHTTPServerTransport(req, res);
+  // ✅ MCP endpoint
+  if (req.url === "/mcp") {
+    console.error("🔌 MCP connection request received");
+    try {
+      const transport = new StreamableHTTPServerTransport(req, res);
+      await server.connect(transport);
+      console.error("✅ MCP connection established");
+    } catch (error) {
+      console.error("❌ MCP connection error:", error.message);
+    }
+    return;
+  }
 
-  // IMPORTANT: DO NOT await
-  server.connect(transport);
+  // ✅ Health check for Render
+  if (req.url === "/" || req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      status: "ok",
+      service: "MCP Mail Server",
+      version: "1.0.0",
+      endpoints: {
+        mcp: "/mcp",
+        health: "/health"
+      }
+    }));
+    return;
+  }
 
-  return;
-}
-
-
-  // Health check for Render
-  res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("MCP Server is running");
+  // ✅ 404 for unknown routes
+  res.writeHead(404, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "Not found" }));
 });
 
 const PORT = process.env.PORT || 3333;
 
 httpServer.listen(PORT, () => {
   console.error(`🚀 MCP HTTP Server running on port ${PORT}`);
+  console.error(`📡 MCP endpoint: http://localhost:${PORT}/mcp`);
+  console.error(`💚 Health check: http://localhost:${PORT}/health`);
 });
