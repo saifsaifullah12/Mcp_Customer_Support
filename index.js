@@ -128,11 +128,15 @@ console.error("✅ Request handlers configured");
    🌐 HTTP SERVER (RENDER)
 ========================= */
 const httpServer = http.createServer(async (req, res) => {
-  if (req.url === "/mcp") {
-    const transport = new StreamableHTTPServerTransport(req, res);
-    await server.connect(transport);
-    return;
-  }
+ if (req.url === "/mcp" && req.method === "POST") {
+  const transport = new StreamableHTTPServerTransport(req, res);
+
+  // IMPORTANT: DO NOT await
+  server.connect(transport);
+
+  return;
+}
+
 
   // Health check for Render
   res.writeHead(200, { "Content-Type": "text/plain" });
